@@ -1,0 +1,7 @@
+finance-datareader>=0.9.90
+streamlit>=1.40
+plotly>=5.20
+pandas>=2.0
+lxml>=4.9
+beautifulsoup4>=4.12
+requests>=2.31
