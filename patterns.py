@@ -794,8 +794,20 @@ DETECTORS = {
 }
 
 
+def _valid_trigger(t) -> bool:
+    """트리거 가격이 정상 양수인지 확인 (0·NaN·inf·음수 제외)."""
+    try:
+        return bool(np.isfinite(t)) and float(t) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def run_all(df: pd.DataFrame, enabled: list[str] | None = None, **params) -> list[dict]:
-    """선택된 패턴 전부 탐지해 occurrence 목록 반환. (패턴 하나가 오류나도 전체는 진행)"""
+    """선택된 패턴 전부 탐지해 occurrence 목록 반환. (패턴 하나가 오류나도 전체는 진행)
+
+    트리거가 비정상(0·NaN·음수)인 발생은 제외한다. 액면분할·거래정지 등으로
+    고가가 0/결측인 구간에서 생기는 엉뚱한 트리거선·행을 걸러낸다.
+    """
     enabled = enabled or list(DETECTORS.keys())
     results = []
     for name in enabled:
@@ -803,7 +815,7 @@ def run_all(df: pd.DataFrame, enabled: list[str] | None = None, **params) -> lis
         if fn is None:
             continue
         try:
-            results += fn(df, **params)
+            results += [r for r in fn(df, **params) if _valid_trigger(r.get("trigger"))]
         except Exception:
             continue
     results.sort(key=lambda r: r["date"])
