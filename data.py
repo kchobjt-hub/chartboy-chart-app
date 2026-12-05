@@ -89,7 +89,7 @@ def resample_ohlc(daily: pd.DataFrame, timeframe: str) -> pd.DataFrame:
     return out
 
 
-def add_moving_averages(df: pd.DataFrame, periods=(5, 10, 20, 60, 241)) -> pd.DataFrame:
+def add_moving_averages(df: pd.DataFrame, periods=(5, 10, 20, 60, 120, 240)) -> pd.DataFrame:
     """종가 기준 단순이동평균선 컬럼 추가 (MA5, MA10, ...)."""
     out = df.copy()
     for p in periods:
