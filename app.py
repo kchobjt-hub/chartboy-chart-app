@@ -150,6 +150,9 @@ if daily.empty:
     st.stop()
 
 # ---- 전체 요약 테이블 ----
+# 시간프레임별 "최근성" 창(이 봉수 이내 발생이면 현재 유효 신호로 간주)
+RECENCY = {"일봉": 15, "주봉": 8, "월봉": 4, "연봉": 2}
+
 summary_rows = []
 tf_results = {}
 for tf in timeframes:
@@ -161,35 +164,69 @@ for tf in timeframes:
                     require_descending=require_descending, timeframe=tf)
     latest = P.latest_per_pattern(occ)
     tf_results[tf] = (tdf, occ, latest)
+    n = len(tdf)
+    win = RECENCY.get(tf, 10)
     for pat, o in latest.items():
+        try:
+            bars_ago = n - 1 - tdf.index.get_loc(o["date"])
+        except Exception:
+            bars_ago = None
+        recent = bars_ago is not None and bars_ago <= win
         summary_rows.append({
             "시간프레임": tf, "패턴": pat, "상태": o["status_kr"],
+            "현재성": "🔥 최근" if recent else "과거",
+            "경과": f"{bars_ago}봉 전" if bars_ago is not None else "-",
             "발생일": o["date"].date(), "트리거가": f"{o['trigger']:,.0f}",
             "설명": o["note"],
+            "_status": o["status"], "_recent": recent,
+            "_bars": bars_ago if bars_ago is not None else 10**9,
         })
 
-st.markdown("### 📋 종합 진단")
-if summary_rows:
-    sdf = pd.DataFrame(summary_rows)
-    # 매수신호 우선 정렬
-    order = {"🟢": 0, "🔻": 1, "🟠": 2, "🟡": 3, "⚪": 4, "🔴": 5}
-    sdf["_o"] = sdf["상태"].str[0].map(order).fillna(9)
-    sdf = sdf.sort_values("_o").drop(columns="_o").reset_index(drop=True)
-    st.dataframe(sdf, use_container_width=True, hide_index=True)
 
-    buys = sdf[sdf["상태"].str.startswith("🟢")]
-    if len(buys):
-        st.success(f"🟢 매수신호 {len(buys)}건 — " +
-                   ", ".join(f"{r['시간프레임']}/{r['패턴']}" for _, r in buys.iterrows()))
-    sells = sdf[sdf["상태"].str.startswith("🔻")]
-    if len(sells):
-        st.error(f"🔻 매도신호 {len(sells)}건 — " +
-                 ", ".join(f"{r['시간프레임']}/{r['패턴']}" for _, r in sells.iterrows()))
-    warns = sdf[sdf["상태"].str.startswith("🟠")]
-    if len(warns):
-        st.warning(f"🟠 매도패턴 형성(경고) {len(warns)}건 — 보유 시 주시")
-else:
-    st.info("선택한 시간프레임에서 탐지된 패턴이 없습니다.")
+def _show(rows, cols=("시간프레임", "패턴", "경과", "트리거가", "설명")):
+    df_ = pd.DataFrame(rows)[list(cols)]
+    st.dataframe(df_, use_container_width=True, hide_index=True)
+
+
+# ===========================================================================
+# 🎯 지금 주목할 신호 (최근성 기반)
+# ===========================================================================
+st.markdown("### 🎯 지금 주목할 신호")
+st.caption(f"최근성 기준 — 일봉 {RECENCY['일봉']}봉 · 주봉 {RECENCY['주봉']}봉 · "
+           f"월봉 {RECENCY['월봉']}봉 · 연봉 {RECENCY['연봉']}봉 이내 발생")
+
+act = [r for r in summary_rows if r["_recent"]]
+buy_wait = sorted([r for r in act if r["_status"] in ("FORMING", "WAIT")], key=lambda r: r["_bars"])
+buy_recent = sorted([r for r in act if r["_status"] == "BUY"], key=lambda r: r["_bars"])
+sell_recent = sorted([r for r in act if r["_status"] in ("SELL", "WARN")], key=lambda r: r["_bars"])
+
+if buy_wait:
+    st.success(f"🟡 매수 대기 — 관심종목 후보 {len(buy_wait)}건 "
+               "(아직 트리거 **미돌파** · 지금 담아두고 돌파 시 진입)")
+    _show(buy_wait)
+if buy_recent:
+    st.info(f"🟢 최근 매수 트리거 돌파 {len(buy_recent)}건 "
+            "(이미 돌파 — 진입 타이밍이 지났을 수 있음, 눌림 확인)")
+    _show(buy_recent)
+if sell_recent:
+    st.error(f"🔻 매도·경고 {len(sell_recent)}건 (보유 중이면 주시)")
+    _show(sell_recent)
+if not act:
+    st.info("최근 구간에 새로 주목할 신호가 없습니다. 아래 '전체 종합 진단'에서 과거 이력을 확인하세요.")
+
+# ---- 전체 종합 진단 (접이식) ----
+with st.expander(f"📋 전체 종합 진단 — 패턴별 최근 발생 ({len(summary_rows)}건)", expanded=False):
+    if summary_rows:
+        order = {"BUY": 0, "SELL": 1, "WARN": 2, "FORMING": 3, "WAIT": 4, "INVALID": 5}
+        rows = sorted(summary_rows,
+                      key=lambda r: (not r["_recent"], order.get(r["_status"], 9), r["_bars"]))
+        sdf = pd.DataFrame(rows)[["시간프레임", "패턴", "상태", "현재성", "경과",
+                                  "발생일", "트리거가", "설명"]]
+        st.dataframe(sdf, use_container_width=True, hide_index=True)
+        st.caption("※ 전체 행은 '패턴별 가장 최근 발생' 1건씩입니다. '과거'로 표시된 🟢는 "
+                   "예전에 트리거를 돌파했던 이력(지금 매수신호 아님)입니다.")
+    else:
+        st.info("선택한 시간프레임에서 탐지된 패턴이 없습니다.")
 
 # ---- 시간프레임별 차트 ----
 st.markdown("### 🕯️ 시간프레임별 차트")
